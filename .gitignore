@@ -1,0 +1,25 @@
+# Build & runtime artifacts
+bin/
+build/
+dist/
+dist-dev/
+dist-cloud/
+coverage.out
+*.test
+
+# Databases & local secrets
+*.db
+*.db-wal
+*.db-shm
+*.env
+!.env.example
+
+# Node & frontend workspaces
+node_modules/
+.turbo/
+
+# OS & editor files
+.DS_Store
+.idea/
+.vscode/
+*.swp

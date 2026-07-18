@@ -180,6 +180,7 @@ func Parse(raw []byte) (*Config, error) {
 
 	names := cfg.ServiceNames()
 	usedPorts := map[int]string{}
+	usedMounts := map[string]string{}
 
 	for _, name := range names {
 		if !serviceNameRe.MatchString(name) {
@@ -232,6 +233,10 @@ func Parse(raw []byte) (*Config, error) {
 				svc.MountPath = "/apps/" + name
 			}
 			svc.MountPath = "/" + strings.Trim(svc.MountPath, "/")
+			if prev, dup := usedMounts[svc.MountPath]; dup {
+				return nil, fmt.Errorf("config: duplicate mount_path %q on services %q and %q", svc.MountPath, prev, name)
+			}
+			usedMounts[svc.MountPath] = name
 		}
 	}
 
@@ -299,3 +304,18 @@ func parseDurationOrDefault(raw string, def time.Duration) (time.Duration, error
 	return d, nil
 }
 
+// ExpandHome replaces a leading "~/" with the current user's home directory.
+func ExpandHome(p string) string {
+	if p == "" {
+		return ""
+	}
+	if p == "~" || strings.HasPrefix(p, "~/") {
+		if home, err := os.UserHomeDir(); err == nil {
+			if p == "~" {
+				return home
+			}
+			return filepath.Join(home, p[2:])
+		}
+	}
+	return p
+}

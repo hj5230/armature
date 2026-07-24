@@ -38,6 +38,20 @@ type Verifier interface {
 // FromConfig builds the configured Verifier.
 func FromConfig(cfg config.AuthConfig) Verifier {
 	switch cfg.Provider {
+	case "cloudflare-access":
+		team := strings.TrimSpace(cfg.TeamDomain)
+		if team == "" {
+			team = strings.TrimSpace(os.Getenv("ACCESS_TEAM_DOMAIN"))
+		}
+		auds := cfg.Audiences
+		if len(auds) == 0 {
+			for _, part := range strings.Split(os.Getenv("ACCESS_AUD"), ",") {
+				if s := strings.TrimSpace(part); s != "" {
+					auds = append(auds, s)
+				}
+			}
+		}
+		return NewCloudflareAccessVerifier(team, auds, "")
 	case "bearer":
 		envKey := cfg.TokenEnv
 		if envKey == "" {

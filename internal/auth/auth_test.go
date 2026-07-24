@@ -141,3 +141,36 @@ func TestCloudflareAccessVerifier(t *testing.T) {
 		t.Fatalf("expired jwt: got HTTP %d, want 401", recExp.Code)
 	}
 }
+
+func TestCloudflareAccessArrayAudience(t *testing.T) {
+	priv, err := rsa.GenerateKey(rand.Reader, 2048)
+	if err != nil {
+		t.Fatalf("generate rsa key: %v", err)
+	}
+	const kid = "kid-array-1"
+	const team = "acme.cloudflareaccess.com"
+	jwks := startMockJWKS(t, priv, kid)
+	defer jwks.Close()
+
+	v := NewCloudflareAccessVerifier(team, []string{"aud-api", "aud-ops"}, jwks.URL)
+	tok := signJWT(t, priv, kid, map[string]any{
+		"iss":   "https://" + team,
+		"aud":   []string{"aud-ops"},
+		"sub":   "usr-99",
+		"email": "bob@example.com",
+		"exp":   time.Now().Add(10 * time.Minute).Unix(),
+	})
+	id, err := v.VerifyToken(t.Context(), tok, time.Now())
+	if err != nil || id.Email != "bob@example.com" {
+		t.Fatalf("array aud verification failed: id=%+v err=%v", id, err)
+	}
+
+	wrongTok := signJWT(t, priv, kid, map[string]any{
+		"iss": "https://" + team,
+		"aud": []string{"aud-other"},
+		"exp": time.Now().Add(10 * time.Minute).Unix(),
+	})
+	if _, err := v.VerifyToken(t.Context(), wrongTok, time.Now()); err == nil {
+		t.Fatalf("expected mismatch error for unknown array audience")
+	}
+}

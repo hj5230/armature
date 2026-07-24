@@ -117,13 +117,13 @@ func (v *CloudflareAccessVerifier) VerifyToken(ctx context.Context, token string
 		return nil, errors.New("invalid jwt payload encoding")
 	}
 	var claims struct {
-		Iss        string `json:"iss"`
-		Aud        string `json:"aud"`
-		Sub        string `json:"sub"`
-		Email      string `json:"email"`
-		CommonName string `json:"common_name"`
-		Exp        int64  `json:"exp"`
-		Nbf        int64  `json:"nbf"`
+		Iss        string          `json:"iss"`
+		Aud        json.RawMessage `json:"aud"`
+		Sub        string          `json:"sub"`
+		Email      string          `json:"email"`
+		CommonName string          `json:"common_name"`
+		Exp        int64           `json:"exp"`
+		Nbf        int64           `json:"nbf"`
 	}
 	if err := json.Unmarshal(payloadBytes, &claims); err != nil {
 		return nil, errors.New("invalid jwt claims json")
@@ -139,7 +139,7 @@ func (v *CloudflareAccessVerifier) VerifyToken(ctx context.Context, token string
 	if claims.Nbf != 0 && nowSec+skew < claims.Nbf {
 		return nil, errors.New("jwt not yet valid")
 	}
-	if !v.audiences[claims.Aud] {
+	if !v.matchAudience(claims.Aud) {
 		return nil, errors.New("jwt audience mismatch")
 	}
 	return &Identity{
@@ -147,6 +147,25 @@ func (v *CloudflareAccessVerifier) VerifyToken(ctx context.Context, token string
 		Email:  claims.Email,
 		Client: claims.CommonName,
 	}, nil
+}
+
+func (v *CloudflareAccessVerifier) matchAudience(raw json.RawMessage) bool {
+	if len(raw) == 0 {
+		return false
+	}
+	var single string
+	if err := json.Unmarshal(raw, &single); err == nil {
+		return v.audiences[single]
+	}
+	var multi []string
+	if err := json.Unmarshal(raw, &multi); err == nil {
+		for _, a := range multi {
+			if v.audiences[a] {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 func (v *CloudflareAccessVerifier) getKey(ctx context.Context, kid string) (*rsa.PublicKey, error) {

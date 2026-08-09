@@ -79,6 +79,10 @@ func New(cfg *config.Config, resolver Resolver, observer Observer) *Gateway {
 var baseForwardReqHeaders = []string{
 	"Content-Type",
 	"Accept",
+	"Range",
+	"If-Range",
+	"If-None-Match",
+	"If-Modified-Since",
 	"X-Tenant-Id",
 	"X-Client-Context",
 	auth.HeaderSub,
@@ -91,6 +95,11 @@ var baseForwardRespHeaders = []string{
 	"Content-Type",
 	"Cache-Control",
 	"ETag",
+	"Accept-Ranges",
+	"Content-Range",
+	"Content-Length",
+	"Last-Modified",
+	"Content-Disposition",
 }
 
 func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -156,13 +165,48 @@ func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	defer resp.Body.Close()
 
 	copyResponseHeaders(w.Header(), resp.Header)
-	body, err := io.ReadAll(resp.Body)
-	if err != nil {
+
+	ct := strings.ToLower(resp.Header.Get("Content-Type"))
+	isSSE := strings.HasPrefix(ct, "text/event-stream")
+	if isSSE {
+		w.Header().Set("X-Accel-Buffering", "no")
+		w.Header().Set("Cache-Control", "no-cache")
+		w.WriteHeader(resp.StatusCode)
+		n := streamSSE(w, resp.Body)
+		g.record(service, procedure, r.Method, resp.StatusCode, start, n, r.Header.Get(auth.HeaderEmail))
 		return
 	}
+
+	// Stream all non-JSON payloads (video/audio 206 Range, images, binary downloads)
+	// directly without buffering the whole payload in gateway RAM.
 	w.WriteHeader(resp.StatusCode)
-	n, _ := w.Write(body)
-	g.record(service, procedure, r.Method, resp.StatusCode, start, int64(n), r.Header.Get(auth.HeaderEmail))
+	n, _ := io.Copy(w, resp.Body)
+	g.record(service, procedure, r.Method, resp.StatusCode, start, n, r.Header.Get(auth.HeaderEmail))
+}
+
+func streamSSE(w http.ResponseWriter, body io.Reader) int64 {
+	flusher, canFlush := w.(http.Flusher)
+	if canFlush {
+		flusher.Flush()
+	}
+	buf := make([]byte, 4096)
+	var total int64
+	for {
+		n, err := body.Read(buf)
+		if n > 0 {
+			written, wErr := w.Write(buf[:n])
+			total += int64(written)
+			if canFlush {
+				flusher.Flush()
+			}
+			if wErr != nil {
+				return total
+			}
+		}
+		if err != nil {
+			return total
+		}
+	}
 }
 
 func (g *Gateway) handleCORS(w http.ResponseWriter, r *http.Request) bool {

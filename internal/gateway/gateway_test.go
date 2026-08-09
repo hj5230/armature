@@ -110,3 +110,57 @@ services:
 		}
 	}
 }
+
+func TestGatewaySSEAndRangeStreaming(t *testing.T) {
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/events":
+			w.Header().Set("Content-Type", "text/event-stream")
+			fl, _ := w.(http.Flusher)
+			_, _ = w.Write([]byte("event: token\ndata: hello\n\n"))
+			if fl != nil {
+				fl.Flush()
+			}
+			_, _ = w.Write([]byte("event: done\ndata: ok\n\n"))
+			if fl != nil {
+				fl.Flush()
+			}
+		case "/media/clip.mp4":
+			if r.Header.Get("Range") != "bytes=0-3" {
+				t.Errorf("missing Range header: %q", r.Header.Get("Range"))
+			}
+			w.Header().Set("Content-Type", "video/mp4")
+			w.Header().Set("Accept-Ranges", "bytes")
+			w.Header().Set("Content-Range", "bytes 0-3/10")
+			w.WriteHeader(http.StatusPartialContent)
+			_, _ = w.Write([]byte("0123"))
+		}
+	}))
+	defer upstream.Close()
+
+	cfg, err := config.Parse([]byte("project: demo\nservices:\n  media:\n    port: " + strconv.Itoa(portOf(t, upstream)) + "\n"))
+	if err != nil {
+		t.Fatalf("parse cfg: %v", err)
+	}
+	gw := New(cfg, nil, nil)
+
+	// Verify SSE streaming lane.
+	sseReq := httptest.NewRequest(http.MethodGet, "/rpc/media/events", nil)
+	sseRec := httptest.NewRecorder()
+	gw.ServeHTTP(sseRec, sseReq)
+	if sseRec.Code != http.StatusOK || sseRec.Header().Get("X-Accel-Buffering") != "no" {
+		t.Fatalf("SSE headers unexpected: HTTP %d x-accel=%q", sseRec.Code, sseRec.Header().Get("X-Accel-Buffering"))
+	}
+	if !strings.Contains(sseRec.Body.String(), "event: token") || !strings.Contains(sseRec.Body.String(), "event: done") {
+		t.Fatalf("SSE body unexpected: %q", sseRec.Body.String())
+	}
+
+	// Verify 206 Range media lane.
+	rngReq := httptest.NewRequest(http.MethodGet, "/rpc/media/media/clip.mp4", nil)
+	rngReq.Header.Set("Range", "bytes=0-3")
+	rngRec := httptest.NewRecorder()
+	gw.ServeHTTP(rngRec, rngReq)
+	if rngRec.Code != http.StatusPartialContent || rngRec.Header().Get("Content-Range") != "bytes 0-3/10" || rngRec.Body.String() != "0123" {
+		t.Fatalf("Range response unexpected: HTTP %d cr=%q body=%q", rngRec.Code, rngRec.Header().Get("Content-Range"), rngRec.Body.String())
+	}
+}

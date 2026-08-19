@@ -304,3 +304,120 @@ func (s *Store) GetRun(runID string) (WorkflowRun, []LogEntry, error) {
 	return r, logs, nil
 }
 
+func (s *Store) RecordRelease(rec ReleaseRecord) error {
+	_, err := s.db.Exec(
+		`INSERT INTO releases(id, service, env, git_sha, status, created_at, notes)
+		 VALUES(?, ?, ?, ?, ?, ?, ?)
+		 ON CONFLICT(id, service, env) DO UPDATE SET status=excluded.status, notes=excluded.notes`,
+		rec.ID, rec.Service, rec.Env, rec.GitSHA, rec.Status, rec.CreatedAt, rec.Notes,
+	)
+	return err
+}
+
+func (s *Store) ListReleases(service string, limit int) ([]ReleaseRecord, error) {
+	if limit <= 0 {
+		limit = 50
+	}
+	var rows *sql.Rows
+	var err error
+	if service != "" {
+		rows, err = s.db.Query(
+			`SELECT id, service, env, git_sha, status, created_at, notes FROM releases WHERE service=? ORDER BY created_at DESC LIMIT ?`,
+			service, limit,
+		)
+	} else {
+		rows, err = s.db.Query(
+			`SELECT id, service, env, git_sha, status, created_at, notes FROM releases ORDER BY created_at DESC LIMIT ?`,
+			limit,
+		)
+	}
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []ReleaseRecord
+	for rows.Next() {
+		var r ReleaseRecord
+		if err := rows.Scan(&r.ID, &r.Service, &r.Env, &r.GitSHA, &r.Status, &r.CreatedAt, &r.Notes); err != nil {
+			return nil, err
+		}
+		out = append(out, r)
+	}
+	return out, rows.Err()
+}
+
+func (s *Store) UpsertMethodMetric(row MethodMetricRow) error {
+	_, err := s.db.Exec(
+		`INSERT INTO rpc_metrics(bucket, service, procedure, requests, errors, bytes, p50_ms, p95_ms, last_caller)
+		 VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?)
+		 ON CONFLICT(bucket, service, procedure) DO UPDATE SET
+		   requests = rpc_metrics.requests + excluded.requests,
+		   errors   = rpc_metrics.errors + excluded.errors,
+		   bytes    = rpc_metrics.bytes + excluded.bytes,
+		   p50_ms   = excluded.p50_ms,
+		   p95_ms   = MAX(rpc_metrics.p95_ms, excluded.p95_ms),
+		   last_caller = CASE WHEN excluded.last_caller != '' THEN excluded.last_caller ELSE rpc_metrics.last_caller END`,
+		row.Bucket, row.Service, row.Procedure, row.Requests, row.Errors, row.Bytes, row.P50MS, row.P95MS, row.LastCaller,
+	)
+	return err
+}
+
+func (s *Store) QueryMethodStats(hours int) ([]MethodSummary, error) {
+	if hours <= 0 {
+		hours = 24
+	}
+	cutoff := time.Now().UTC().Add(-time.Duration(hours) * time.Hour).Format("2006-01-02T15:04Z")
+	rows, err := s.db.Query(
+		`SELECT service, procedure, SUM(requests), SUM(errors), SUM(bytes), AVG(p50_ms), MAX(p95_ms)
+		 FROM rpc_metrics WHERE bucket >= ? GROUP BY service, procedure ORDER BY SUM(requests) DESC`, cutoff,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []MethodSummary
+	for rows.Next() {
+		var m MethodSummary
+		if err := rows.Scan(&m.Service, &m.Procedure, &m.Requests, &m.Errors, &m.Bytes, &m.P50MS, &m.P95MS); err != nil {
+			return nil, err
+		}
+		out = append(out, m)
+	}
+	return out, rows.Err()
+}
+
+func (s *Store) InsertHostMetric(m HostMetric) error {
+	rss, _ := json.Marshal(m.ServiceRSSMB)
+	_, err := s.db.Exec(
+		`INSERT OR REPLACE INTO host_metrics(ts, cpu_load1, mem_used_mb, mem_avail_mb, mem_total_mb, swap_used_mb, disk_used_pct, disk_avail_gb, service_rss_json)
+		 VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		m.TS, m.CPULoad1, m.MemUsedMB, m.MemAvailMB, m.MemTotalMB, m.SwapUsedMB, m.DiskUsedPct, m.DiskAvailGB, string(rss),
+	)
+	return err
+}
+
+func (s *Store) QueryHostMetrics(hours int) ([]HostMetric, error) {
+	if hours <= 0 {
+		hours = 24
+	}
+	cutoff := time.Now().UTC().Add(-time.Duration(hours) * time.Hour).Format(time.RFC3339)
+	rows, err := s.db.Query(
+		`SELECT ts, cpu_load1, mem_used_mb, mem_avail_mb, mem_total_mb, swap_used_mb, disk_used_pct, disk_avail_gb, service_rss_json
+		 FROM host_metrics WHERE ts >= ? ORDER BY ts ASC`, cutoff,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []HostMetric
+	for rows.Next() {
+		var m HostMetric
+		var rss string
+		if err := rows.Scan(&m.TS, &m.CPULoad1, &m.MemUsedMB, &m.MemAvailMB, &m.MemTotalMB, &m.SwapUsedMB, &m.DiskUsedPct, &m.DiskAvailGB, &rss); err != nil {
+			return nil, err
+		}
+		_ = json.Unmarshal([]byte(rss), &m.ServiceRSSMB)
+		out = append(out, m)
+	}
+	return out, rows.Err()
+}

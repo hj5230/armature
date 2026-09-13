@@ -222,16 +222,115 @@ func (s *Supervisor) Shutdown(_ context.Context) {
 	}
 }
 
-// Resolve implements gateway.Resolver.
-func (s *Supervisor) Resolve(_ context.Context, service string) (string, *config.Service, error) {
+// Resolve implements gateway.Resolver. For on-demand services that are sleeping,
+// Resolve wakes the process once (coalescing concurrent callers) and waits until
+// /healthz reports ready before returning the loopback address.
+func (s *Supervisor) Resolve(ctx context.Context, service string) (string, *config.Service, error) {
 	p, ok := s.proc(service)
 	if !ok {
 		return "", nil, fmt.Errorf("unknown service %q", service)
+	}
+	if p.svc.Lifecycle == "on-demand" && strings.TrimSpace(p.svc.Command) != "" {
+		if err := s.ensureAwake(ctx, p); err != nil {
+			return "", nil, fmt.Errorf("wake on-demand service %q: %w", service, err)
+		}
 	}
 	p.mu.Lock()
 	p.lastActive = time.Now().UTC()
 	p.mu.Unlock()
 	return p.svc.Addr(), p.svc, nil
+}
+
+// Wake explicitly starts a sleeping on-demand service.
+func (s *Supervisor) Wake(ctx context.Context, name string) error {
+	p, ok := s.proc(name)
+	if !ok {
+		return fmt.Errorf("unknown service %q", name)
+	}
+	return s.ensureAwake(ctx, p)
+}
+
+// Sleep gracefully stops a running service and marks it sleeping.
+func (s *Supervisor) Sleep(name string) error {
+	p, ok := s.proc(name)
+	if !ok {
+		return fmt.Errorf("unknown service %q", name)
+	}
+	return s.stopProc(p, "sleeping")
+}
+
+// StartReaper periodically checks on-demand services and puts idle ones back to sleep.
+func (s *Supervisor) StartReaper(ctx context.Context, checkInterval time.Duration) {
+	if checkInterval <= 0 {
+		checkInterval = 15 * time.Second
+	}
+	go func() {
+		tk := time.NewTicker(checkInterval)
+		defer tk.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-tk.C:
+				s.reapIdleOnce()
+			}
+		}
+	}()
+}
+
+func (s *Supervisor) reapIdleOnce() {
+	s.mu.RLock()
+	list := make([]*managedProc, 0, len(s.procs))
+	for _, p := range s.procs {
+		list = append(list, p)
+	}
+	s.mu.RUnlock()
+
+	now := time.Now().UTC()
+	for _, p := range list {
+		if p.svc.Lifecycle != "on-demand" {
+			continue
+		}
+		p.mu.Lock()
+		shouldReap := p.state == "running" && p.cmd != nil && now.Sub(p.lastActive) >= p.svc.IdleDuration
+		p.mu.Unlock()
+		if shouldReap {
+			p.appendLog(fmt.Sprintf("%s [armature] idle for %s; scaling to zero", now.Format("15:04:05"), p.svc.IdleDuration))
+			_ = s.stopProc(p, "sleeping")
+		}
+	}
+}
+
+func (s *Supervisor) ensureAwake(ctx context.Context, p *managedProc) error {
+	for {
+		p.mu.Lock()
+		if p.state == "running" && p.cmd != nil {
+			p.lastActive = time.Now().UTC()
+			p.mu.Unlock()
+			return nil
+		}
+		if p.wakingCh != nil {
+			wait := p.wakingCh
+			p.mu.Unlock()
+			select {
+			case <-ctx.Done():
+				return ctx.Err()
+			case <-wait:
+				continue
+			}
+		}
+		ch := make(chan struct{})
+		p.wakingCh = ch
+		p.mu.Unlock()
+
+		err := s.Start(ctx, p.svc.Name)
+
+		p.mu.Lock()
+		p.wakingCh = nil
+		close(ch)
+		p.mu.Unlock()
+		return err
+	}
 }
 
 // Status returns a snapshot of all managed RPC services.

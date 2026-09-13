@@ -6,8 +6,10 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"sync"
 	"syscall"
 	"testing"
+	"time"
 
 	"github.com/hj5230/armature/internal/config"
 )
@@ -87,4 +89,75 @@ services:
 	if sup.Status()[0].State != "stopped" {
 		t.Fatalf("expected stopped state, got %+v", sup.Status()[0])
 	}
+}
+
+func TestScaleToZeroWakeAndIdleReap(t *testing.T) {
+	cfg, err := config.Parse([]byte(fmt.Sprintf(`
+project: s2z-test
+services:
+  lazy:
+    port: 18422
+    lifecycle: on-demand
+    idle_timeout: 150ms
+    startup_timeout: 5s
+    command: %q
+`, helperCommand(t))))
+	if err != nil {
+		t.Fatalf("Parse: %v", err)
+	}
+	sup := New(cfg)
+	defer sup.Shutdown(context.Background())
+
+	// On-demand service must NOT start at boot (0 MB RAM while idle).
+	if err := sup.StartAlways(context.Background()); err != nil {
+		t.Fatalf("StartAlways: %v", err)
+	}
+	if st := sup.Status()[0]; st.State != "sleeping" || st.PID != 0 {
+		t.Fatalf("expected sleeping with PID 0 before traffic, got %+v", st)
+	}
+
+	reapCtx, cancelReap := context.WithCancel(context.Background())
+	defer cancelReap()
+	sup.StartReaper(reapCtx, 40*time.Millisecond)
+
+	// 5 concurrent Resolve calls must coalesce into a single process spawn.
+	var wg sync.WaitGroup
+	errs := make(chan error, 5)
+	for i := 0; i < 5; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			addr, _, err := sup.Resolve(context.Background(), "lazy")
+			if err != nil {
+				errs <- err
+				return
+			}
+			resp, err := http.Get("http://" + addr + "/Ping")
+			if err != nil {
+				errs <- err
+				return
+			}
+			resp.Body.Close()
+		}()
+	}
+	wg.Wait()
+	close(errs)
+	for err := range errs {
+		t.Fatalf("concurrent Resolve/Ping error: %v", err)
+	}
+
+	st := sup.Status()[0]
+	if st.State != "running" || st.RestartCnt != 1 {
+		t.Fatalf("expected 1 coalesced spawn in running state, got %+v", st)
+	}
+
+	// Wait for idle reaper to scale the process back to zero.
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		if sup.Status()[0].State == "sleeping" {
+			return
+		}
+		time.Sleep(30 * time.Millisecond)
+	}
+	t.Fatalf("expected service to scale back to zero, still %+v", sup.Status()[0])
 }

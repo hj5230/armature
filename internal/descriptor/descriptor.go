@@ -94,6 +94,8 @@ func FromFDS(fds *descriptorpb.FileDescriptorSet) (*Catalog, error) {
 					ServerStreaming: md.IsStreamingServer(),
 					InputName:       string(md.Input().FullName()),
 					OutputName:      string(md.Output().FullName()),
+					InputSchema:     BuildJSONSchema(md.Input()),
+					SampleInput:     SampleJSON(md.Input()),
 				}
 				cat.Methods = append(cat.Methods, mi)
 				cat.byProc[proc] = mi

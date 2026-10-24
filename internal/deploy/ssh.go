@@ -119,7 +119,10 @@ if [ "$HAS_INFRA" = "true" ] && [ -d "$TMP/infra" ]; then
   for svc in "$TMP/infra"/*.service; do
     [ -f "$svc" ] && cp "$svc" /etc/systemd/system/
   done
-  caddy validate --config /etc/caddy/Caddyfile
+  touch /var/lib/caddy/access.jsonl
+  chown caddy:caddy /var/lib/caddy/access.jsonl
+  chmod 640 /var/lib/caddy/access.jsonl
+  runuser -u caddy -- caddy validate --config /etc/caddy/Caddyfile
   systemctl daemon-reload
 fi
 
@@ -232,12 +235,16 @@ func (d *Deployer) DeployBatch(ctx context.Context, releaseID string, artifacts 
 }
 
 // BuildRollbackScript generates an instant symlink rollback script for one service.
+// When running on-host (LocalExec) and rolling back the gateway itself, it schedules
+// a detached 1-second delayed restart so the in-flight ops HTTP response flushes first.
 func (d *Deployer) BuildRollbackScript(service, unit, releaseID string) string {
+	selfRestart := d.LocalExec && (service == "armature" || strings.HasSuffix(unit, "-gateway"))
 	return fmt.Sprintf(`set -euo pipefail
 BASE=%q
 COMP=%q
 UNIT=%q
 TARGET=%q
+SELF_RESTART=%t
 
 if [ -z "$TARGET" ]; then
   CUR=""
@@ -250,12 +257,16 @@ if [ -z "$TARGET" ] || [ ! -d "$BASE/releases/$COMP/$TARGET" ]; then
 fi
 ln -sfn "$BASE/releases/$COMP/$TARGET" "$BASE/current/$COMP"
 if [ -n "$UNIT" ]; then
-  systemctl restart "$UNIT"
-  sleep 2
-  systemctl is-active --quiet "$UNIT"
+  if [ "$SELF_RESTART" = "true" ]; then
+    (systemd-run --on-active=1 --unit="armature-self-restart-$(date +%%s)" /bin/systemctl restart "$UNIT" >/dev/null 2>&1 || nohup sh -c "sleep 1; systemctl restart '$UNIT'" >/dev/null 2>&1 &)
+  else
+    systemctl restart "$UNIT"
+    sleep 2
+    systemctl is-active --quiet "$UNIT"
+  fi
 fi
 echo "ROLLED_BACK_TO=$TARGET"
-`, d.Cfg.Deploy.BaseDir, service, unit, releaseID)
+`, d.Cfg.Deploy.BaseDir, service, unit, releaseID, selfRestart)
 }
 
 // Rollback switches current/<service> to releaseID (or the previous release if empty).

@@ -118,4 +118,13 @@ func TestDeployBatchAndRollbackScripts(t *testing.T) {
 	if !strings.Contains(rb, "ROLLED_BACK_TO=") {
 		t.Fatalf("rollback script missing marker:\n%s", rb)
 	}
+	if !strings.Contains(mx.lastScript, "runuser -u caddy -- caddy validate") {
+		t.Fatalf("expected caddy validation under caddy user")
+	}
+
+	selfDep := &Deployer{Cfg: cfg, LocalExec: true}
+	selfRB := selfDep.BuildRollbackScript("armature", "acme-gateway", "20261020-000000-old")
+	if !strings.Contains(selfRB, "SELF_RESTART=true") || !strings.Contains(selfRB, "systemd-run --on-active=1") {
+		t.Fatalf("expected detached self-restart guard in rollback script:\n%s", selfRB)
+	}
 }

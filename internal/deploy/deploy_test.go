@@ -1,6 +1,10 @@
 package deploy
 
 import (
+	"context"
+	"io"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -68,5 +72,50 @@ func TestRenderInfraConfigs(t *testing.T) {
 	plists := RenderLaunchdPlists(cfg)
 	if _, ok := plists["com.acme.search.plist"]; !ok {
 		t.Fatalf("missing macOS launchd plist for search")
+	}
+}
+
+type mockExec struct {
+	lastScript string
+	stdinBytes int
+}
+
+func (m *mockExec) Run(_ context.Context, script string, stdin io.Reader) (string, error) {
+	m.lastScript = script
+	if stdin != nil {
+		b, _ := io.ReadAll(stdin)
+		m.stdinBytes = len(b)
+	}
+	return "[DONE] mock deploy ok", nil
+}
+
+func TestDeployBatchAndRollbackScripts(t *testing.T) {
+	cfg := sampleConfig(t)
+	mx := &mockExec{}
+	dep := &Deployer{Cfg: cfg, Exec: mx}
+
+	artDir := t.TempDir()
+	_ = os.WriteFile(filepath.Join(artDir, "search"), []byte("bin"), 0o755)
+	infraDir := t.TempDir()
+	_ = os.WriteFile(filepath.Join(infraDir, "Caddyfile"), []byte(RenderCaddyfile(cfg)), 0o644)
+
+	out, err := dep.DeployBatch(context.Background(), "20261024-120000-abc1234", []Artifact{
+		{Name: "search", LocalDir: artDir, Unit: "acme-search"},
+	}, infraDir)
+	if err != nil || !strings.Contains(out, "mock deploy ok") {
+		t.Fatalf("DeployBatch: out=%q err=%v", out, err)
+	}
+	if mx.stdinBytes == 0 {
+		t.Fatalf("expected non-empty tar stream on stdin")
+	}
+	for _, want := range []string{"GATE 1/4", "GATE 2/4", "GATE 3/4", "GATE 4/4", "rollback_all"} {
+		if !strings.Contains(mx.lastScript, want) {
+			t.Fatalf("deploy script missing %q", want)
+		}
+	}
+
+	rb := dep.BuildRollbackScript("search", "acme-search", "20261020-000000-old")
+	if !strings.Contains(rb, "ROLLED_BACK_TO=") {
+		t.Fatalf("rollback script missing marker:\n%s", rb)
 	}
 }

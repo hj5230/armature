@@ -81,6 +81,14 @@ func (s *Server) registerRoutes() {
 	s.mux.HandleFunc("/api/catalog", s.handleCatalog)
 	s.mux.HandleFunc("/api/invoke", s.handleInvoke)
 
+	// Agent-first plain-text endpoints.
+	s.mux.HandleFunc("/ai", s.handleAIUsage)
+	s.mux.HandleFunc("/ai/", s.handleAIUsage)
+	s.mux.HandleFunc("/ai/status", s.handleAIStatus)
+	s.mux.HandleFunc("/ai/metrics", s.handleAIMetrics)
+	s.mux.HandleFunc("/ai/runs", s.handleAIRuns)
+	s.mux.HandleFunc("/ai/logs", s.handleAILogs)
+	s.mux.HandleFunc("/ai/catalog", s.handleAICatalog)
 }
 
 func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {

@@ -188,11 +188,74 @@ async function renderLogs(root) {
 }
 
 async function renderReleases(root) {
-  root.innerHTML = '<div class="card">Releases view coming next.</div>';
+  const [runs, rels] = await Promise.all([api('/runs?limit=20'), api('/releases')]);
+  root.innerHTML = `
+    <div class="card">
+      <h2>Release Audit Ledger (${(rels || []).length})</h2>
+      <table>
+        <thead><tr><th>Release ID</th><th>Service</th><th>Env</th><th>Git SHA</th><th>Status</th><th>Created</th></tr></thead>
+        <tbody>
+          ${(rels || []).length === 0 ? '<tr><td colspan="6">No releases recorded yet.</td></tr>' : rels.map((r) => `
+            <tr><td><code>${esc(r.id)}</code></td><td><code>${esc(r.service)}</code></td><td>${esc(r.env)}</td><td><code>${esc(r.git_sha || '—')}</code></td><td>${esc(r.status)}</td><td>${esc(r.created_at)}</td></tr>`).join('')}
+        </tbody>
+      </table>
+    </div>
+    <div class="card">
+      <h2>Recent Workflow Runs (${(runs || []).length})</h2>
+      <table>
+        <thead><tr><th>Run ID</th><th>Kind</th><th>Env</th><th>Status</th><th>Summary</th></tr></thead>
+        <tbody>
+          ${(runs || []).length === 0 ? '<tr><td colspan="5">No workflow runs recorded yet.</td></tr>' : runs.map((r) => `
+            <tr><td><code>${esc(r.id)}</code></td><td>${esc(r.kind)}</td><td>${esc(r.target_env)}</td><td>${esc(r.status)}</td><td>${esc(r.summary || '')}</td></tr>`).join('')}
+        </tbody>
+      </table>
+    </div>`;
 }
 
 async function renderExplorer(root) {
-  root.innerHTML = '<div class="card">Proto &amp; MCP explorer coming next.</div>';
+  state.catalog = await api('/catalog');
+  const svcs = state.catalog.services || [];
+  const methods = state.catalog.methods || [];
+  const tools = state.catalog.mcp_tools || [];
+  root.innerHTML = `
+    <div class="card">
+      <h2>Interactive RPC Tester</h2>
+      <div class="row-controls">
+        <select id="exp-svc">${svcs.map((s) => `<option value="${esc(s.name)}">${esc(s.name)} (:${s.port})</option>`).join('')}</select>
+        <input id="exp-proc" style="flex:1" placeholder="pkg.v1.Service/Method" value="${esc(methods[0]?.procedure || '')}">
+        <button class="btn-primary" id="exp-send">Invoke</button>
+      </div>
+      <textarea id="exp-body">${esc(JSON.stringify(methods[0]?.sample_input || {}, null, 2))}</textarea>
+      <pre class="terminal" id="exp-out" style="height:180px;margin-top:10px">(click Invoke to test)</pre>
+    </div>
+    <div class="card">
+      <h2>Discovered Protobuf Methods (${methods.length}) &amp; MCP Tools (${tools.length})</h2>
+      <div class="row-controls">
+        ${methods.map((m, i) => `<button class="btn-sm" data-m="${i}">${esc(m.procedure)}</button>`).join('') || '<span class="kv-label">Load descriptors.binpb to populate methods and MCP tools.</span>'}
+      </div>
+    </div>`;
+
+  root.querySelectorAll('button[data-m]').forEach((b) => {
+    b.addEventListener('click', () => {
+      const m = methods[Number(b.dataset.m)];
+      document.getElementById('exp-proc').value = m.procedure;
+      document.getElementById('exp-body').value = JSON.stringify(m.sample_input || {}, null, 2);
+    });
+  });
+  document.getElementById('exp-send').addEventListener('click', async () => {
+    const out = document.getElementById('exp-out');
+    out.textContent = 'Sending…';
+    const res = await api('/invoke', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        service: document.getElementById('exp-svc').value,
+        procedure: document.getElementById('exp-proc').value,
+        body_json: document.getElementById('exp-body').value,
+      }),
+    });
+    out.textContent = `HTTP ${res.status} · ${res.duration_ms} ms\n${res.error || res.body || ''}`;
+  });
 }
 
 document.getElementById('nav').addEventListener('click', (ev) => {

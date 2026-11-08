@@ -1,0 +1,45 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Armature · Ops Control Plane</title>
+  <link rel="stylesheet" href="./styles.css">
+</head>
+<body>
+  <div class="shell">
+    <aside class="rail">
+      <div class="brand">
+        <div class="logo">A</div>
+        <div>
+          <div class="title" id="brand-project">Armature</div>
+          <div class="sub" id="brand-mode">Ops Control Plane</div>
+        </div>
+      </div>
+      <nav class="nav" id="nav">
+        <button data-tab="overview" class="active"><span>Overview</span><small>Host &amp; scale-to-zero</small></button>
+        <button data-tab="apm"><span>Traffic &amp; APM</span><small>Per-RPC latency</small></button>
+        <button data-tab="logs"><span>Live Logs</span><small>SSE ring-buffer tail</small></button>
+        <button data-tab="releases"><span>Releases &amp; Runs</span><small>Audit ledger</small></button>
+        <button data-tab="explorer"><span>Proto &amp; MCP</span><small>Live RPC / tool tester</small></button>
+      </nav>
+      <div class="rail-foot">
+        <button id="btn-theme" class="btn-ghost" type="button">Toggle Theme</button>
+        <button id="btn-refresh" class="btn-primary" type="button">Refresh</button>
+      </div>
+    </aside>
+
+    <main class="main">
+      <header class="topbar">
+        <h1 id="page-title">Overview</h1>
+        <div class="pills">
+          <span class="pill" id="pill-host">Loading…</span>
+          <span class="pill pill-muted">Agent API: ./ai/status</span>
+        </div>
+      </header>
+      <section id="view" class="content"></section>
+    </main>
+  </div>
+  <script type="module" src="./app.js"></script>
+</body>
+</html>

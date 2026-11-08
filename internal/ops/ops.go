@@ -2,9 +2,11 @@ package ops
 
 import (
 	"bytes"
+	"embed"
 	"encoding/json"
 	"fmt"
 	"io"
+	"io/fs"
 	"net/http"
 	"strconv"
 	"strings"
@@ -18,6 +20,9 @@ import (
 	"github.com/hj5230/armature/internal/supervisor"
 	"github.com/hj5230/armature/internal/telemetry"
 )
+
+//go:embed ui/*
+var embeddedUI embed.FS
 
 // Server exposes the embedded control plane JSON API, SSE streams, and agent-first /ai/* brief.
 type Server struct {
@@ -89,6 +94,12 @@ func (s *Server) registerRoutes() {
 	s.mux.HandleFunc("/ai/runs", s.handleAIRuns)
 	s.mux.HandleFunc("/ai/logs", s.handleAILogs)
 	s.mux.HandleFunc("/ai/catalog", s.handleAICatalog)
+
+	// Embedded zero-dependency Web Console at "/".
+	uiSub, err := fs.Sub(embeddedUI, "ui")
+	if err == nil {
+		s.mux.Handle("/", http.FileServer(http.FS(uiSub)))
+	}
 }
 
 func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {

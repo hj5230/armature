@@ -60,4 +60,11 @@ services:
 	if actRec.Code != http.StatusPreconditionFailed {
 		t.Fatalf("expected 412 for unconfirmed critical stop, got %d", actRec.Code)
 	}
+
+	// Embedded UI index.html serves cleanly without external build steps.
+	uiRec := httptest.NewRecorder()
+	srv.ServeHTTP(uiRec, httptest.NewRequest(http.MethodGet, "/", nil))
+	if uiRec.Code != http.StatusOK || !strings.Contains(uiRec.Body.String(), "Armature · Ops Control Plane") {
+		t.Fatalf("embedded UI unexpected: HTTP %d", uiRec.Code)
+	}
 }

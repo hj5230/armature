@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"flag"
 	"fmt"
+	"io"
 	"log"
 	"net/http"
 	"os"
@@ -16,6 +17,7 @@ import (
 
 	"github.com/hj5230/armature/internal/auth"
 	"github.com/hj5230/armature/internal/config"
+	"github.com/hj5230/armature/internal/deploy"
 	"github.com/hj5230/armature/internal/descriptor"
 	"github.com/hj5230/armature/internal/gateway"
 	"github.com/hj5230/armature/internal/mcp"
@@ -239,7 +241,105 @@ func cmdServe(args []string, mode string) error {
 	return nil
 }
 
-func cmdGen(_ []string) error      { return fmt.Errorf("gen not implemented yet") }
-func cmdShip(_ []string) error     { return fmt.Errorf("ship not implemented yet") }
-func cmdRollback(_ []string) error { return fmt.Errorf("rollback not implemented yet") }
-func cmdStatus(_ []string) error   { return fmt.Errorf("status not implemented yet") }
+func cmdGen(args []string) error {
+	fs := flag.NewFlagSet("gen", flag.ContinueOnError)
+	cfgPath := fs.String("config", "armature.yaml", "path to armature.yaml")
+	outDir := fs.String("out", "build/infra", "output directory for rendered configs")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	cfg, err := config.Load(*cfgPath)
+	if err != nil {
+		return err
+	}
+	if err := os.MkdirAll(*outDir, 0o755); err != nil {
+		return err
+	}
+	if err := os.WriteFile(filepath.Join(*outDir, "Caddyfile"), []byte(deploy.RenderCaddyfile(cfg)), 0o644); err != nil {
+		return err
+	}
+	if err := os.WriteFile(filepath.Join(*outDir, "cloudflared.yml"), []byte(deploy.RenderCloudflared(cfg)), 0o644); err != nil {
+		return err
+	}
+	for name, body := range deploy.RenderSystemdUnits(cfg) {
+		if err := os.WriteFile(filepath.Join(*outDir, name), []byte(body), 0o644); err != nil {
+			return err
+		}
+	}
+	for name, body := range deploy.RenderLaunchdPlists(cfg) {
+		if err := os.WriteFile(filepath.Join(*outDir, name), []byte(body), 0o644); err != nil {
+			return err
+		}
+	}
+	fmt.Printf("Rendered Caddyfile, cloudflared.yml, systemd units, and launchd plists -> %s\n", *outDir)
+	return nil
+}
+
+func cmdShip(args []string) error {
+	fs := flag.NewFlagSet("ship", flag.ContinueOnError)
+	cfgPath := fs.String("config", "armature.yaml", "path to armature.yaml")
+	dryRun := fs.Bool("dry-run", false, "print deploy plan without touching remote host")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	cfg, err := config.Load(*cfgPath)
+	if err != nil {
+		return err
+	}
+	relID := time.Now().UTC().Format("20060102-150405")
+	if *dryRun {
+		fmt.Printf("[dry-run] would ship release %s to %s (%d service(s))\n", relID, cfg.Deploy.Host, len(cfg.Services))
+		return nil
+	}
+	dep := deploy.NewDeployer(cfg, false)
+	tmpInfra, err := os.MkdirTemp("", "armature-infra-*")
+	if err != nil {
+		return err
+	}
+	defer os.RemoveAll(tmpInfra)
+	_ = os.WriteFile(filepath.Join(tmpInfra, "Caddyfile"), []byte(deploy.RenderCaddyfile(cfg)), 0o644)
+	_ = os.WriteFile(filepath.Join(tmpInfra, "cloudflared.yml"), []byte(deploy.RenderCloudflared(cfg)), 0o644)
+	for name, body := range deploy.RenderSystemdUnits(cfg) {
+		_ = os.WriteFile(filepath.Join(tmpInfra, name), []byte(body), 0o644)
+	}
+	out, err := dep.DeployBatch(context.Background(), relID, nil, tmpInfra)
+	fmt.Println(out)
+	return err
+}
+
+func cmdRollback(args []string) error {
+	if len(args) < 1 {
+		return fmt.Errorf("usage: armature rollback <service> [--release <id>]")
+	}
+	svc := args[0]
+	fs := flag.NewFlagSet("rollback", flag.ContinueOnError)
+	cfgPath := fs.String("config", "armature.yaml", "path to armature.yaml")
+	relID := fs.String("release", "", "specific release id (defaults to previous)")
+	if err := fs.Parse(args[1:]); err != nil {
+		return err
+	}
+	cfg, err := config.Load(*cfgPath)
+	if err != nil {
+		return err
+	}
+	dep := deploy.NewDeployer(cfg, false)
+	unit := fmt.Sprintf("%s-%s", cfg.Project, svc)
+	out, err := dep.Rollback(context.Background(), svc, unit, *relID)
+	fmt.Println(out)
+	return err
+}
+
+func cmdStatus(args []string) error {
+	fs := flag.NewFlagSet("status", flag.ContinueOnError)
+	baseURL := fs.String("url", "http://127.0.0.1:8080/_ops", "base URL of ops control plane")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	resp, err := (&http.Client{Timeout: 5 * time.Second}).Get(strings.TrimRight(*baseURL, "/") + "/ai/status")
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	_, err = io.Copy(os.Stdout, resp.Body)
+	return err
+}

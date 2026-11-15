@@ -1,21 +1,29 @@
 # Armature
 
-Structural skeleton for polyglot Protobuf/ConnectRPC micro-meshes on a single bare-metal VPS.
+**The structural skeleton for polyglot Protobuf/ConnectRPC micro-meshes on a $4 VPS.**
 
-## Status (`v0.2.0`)
+Armature compiles a zero-code BFF gateway, Zero-Trust auth & header downshift, scale-to-zero process supervision, Protobuf-driven Auto-MCP (`POST /mcp`), single-SSH bare-metal deployment, and an embedded `/_ops` control plane into one pure-Go binary.
 
-- [x] Declarative `armature.yaml` manifest & deterministic loopback port allocation (`18100+`)
-- [x] Pluggable Zero-Trust auth (`cloudflare-access`, `bearer`, `dev-bypass`) & anti-spoofing header downshift
-- [x] Zero-code Connect/HTTP BFF gateway (`/api/rpc/<service>/<package.Service>/<Method>`)
-- [x] Pure-Go SQLite persistence (`modernc.org/sqlite`) & per-procedure p50/p95 APM telemetry
-- [x] Local process supervisor with `on-demand` scale-to-zero cold wake and idle reaping
-- [ ] Protobuf `FileDescriptorSet` breaking-change check & Auto-MCP (`POST /mcp`)
-- [ ] Single-SSH bare-metal deployment, `/_ops` UI, and unified CLI
+## Quickstart (`v0.3.0`)
+
+```bash
+go build -o bin/armature ./cmd/armature
+./bin/armature init my-mesh
+./bin/armature add service greeter --lang go
+./bin/armature add service summarizer --lang python --on-demand
+./bin/armature dev
+```
+
+Open `http://127.0.0.1:8080/_ops/` for the embedded console or fetch `http://127.0.0.1:8080/_ops/ai/status` for the plain-text agent brief.
+
+## Zero-Lock-In Service Contract
+
+Every microservice listens on `127.0.0.1:$PORT`, serves `GET /healthz`, and exposes standard Connect/HTTP RPC routes — zero Armature SDK imports required.
 
 ## Development
 
 ```bash
-make vet test
+make vet test build
 ```
 
 ## License

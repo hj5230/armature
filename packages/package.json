@@ -1,0 +1,12 @@
+{
+  "name": "@armature/packages",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "node --test xframe/test/*.test.mjs xframe-shell/test/*.test.mjs mf-screwer/test/*.test.mjs mf-sticker/test/*.test.mjs"
+  },
+  "devDependencies": {
+    "@biomejs/biome": "2.0.6",
+    "typescript": "5.8.3"
+  }
+}

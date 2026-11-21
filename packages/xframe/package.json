@@ -1,0 +1,16 @@
+{
+  "name": "@armature/xframe",
+  "version": "0.3.0",
+  "description": "Zero-dependency, framework-agnostic typed cross-frame postMessage transport.",
+  "license": "MIT",
+  "type": "module",
+  "exports": {
+    ".": {
+      "types": "./src/index.d.ts",
+      "import": "./src/index.js"
+    }
+  },
+  "scripts": {
+    "test": "node --test test/*.test.mjs"
+  }
+}

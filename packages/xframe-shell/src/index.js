@@ -193,3 +193,79 @@ export class WorkspaceGuest {
   }
 }
 
+/**
+ * Optional zero-dependency Shadow DOM Web Component (<armature-shell>) wrapping WorkspaceHost.
+ */
+export function defineArmatureShell(tagName = 'armature-shell') {
+  if (typeof customElements === 'undefined' || customElements.get(tagName)) return;
+
+  class ArmatureShellElement extends HTMLElement {
+    constructor() {
+      super();
+      this._host = null;
+      this.attachShadow({ mode: 'open' });
+    }
+
+    set apps(list) {
+      this._mount(list);
+    }
+
+    connectedCallback() {
+      const attr = this.getAttribute('apps');
+      if (attr && !this._host) {
+        try {
+          this._mount(JSON.parse(attr));
+        } catch {
+          // ignore invalid JSON attribute
+        }
+      }
+    }
+
+    disconnectedCallback() {
+      this._host?.destroy();
+    }
+
+    _mount(apps) {
+      this._host?.destroy();
+      this._host = new WorkspaceHost({ apps, appearance: 'light' });
+      this.shadowRoot.innerHTML = `
+        <style>
+          :host { display: flex; flex-direction: column; height: 100vh; font-family: system-ui, sans-serif; }
+          header { display: flex; align-items: center; gap: 8px; padding: 8px 14px; border-bottom: 1px solid #e2e8f0; background: #fff; }
+          button { padding: 5px 10px; border-radius: 6px; border: 1px solid #cbd5e1; background: #f8fafc; cursor: pointer; font-size: 13px; }
+          button.active { background: #0284c7; color: #fff; border-color: #0284c7; }
+          .spacer { flex: 1; }
+          iframe { flex: 1; width: 100%; border: 0; }
+        </style>
+        <header id="bar"></header>
+        <iframe id="frame"></iframe>`;
+
+      const bar = this.shadowRoot.getElementById('bar');
+      const frame = this.shadowRoot.getElementById('frame');
+
+      const renderBar = (st) => {
+        bar.innerHTML = '';
+        for (const a of st.apps) {
+          const btn = document.createElement('button');
+          btn.textContent = a.label;
+          if (a.key === st.activeKey) btn.className = 'active';
+          btn.onclick = () => this._host.selectApp(a.key);
+          bar.appendChild(btn);
+        }
+        const sp = document.createElement('span');
+        sp.className = 'spacer';
+        bar.appendChild(sp);
+        const themeBtn = document.createElement('button');
+        themeBtn.textContent = st.appearance === 'dark' ? 'Light' : 'Dark';
+        themeBtn.onclick = () => this._host.setAppearance(st.appearance === 'dark' ? 'light' : 'dark');
+        bar.appendChild(themeBtn);
+      };
+
+      this._host.subscribe(renderBar);
+      this._host.attachIframe(frame);
+      renderBar(this._host.getState());
+    }
+  }
+
+  customElements.define(tagName, ArmatureShellElement);
+}

@@ -1,0 +1,19 @@
+{
+  "name": "@armature/xframe-shell",
+  "version": "0.3.0",
+  "description": "Framework- and UI-agnostic micro-app workspace host, guest runtime, and optional <armature-shell> Web Component built on @armature/xframe.",
+  "license": "MIT",
+  "type": "module",
+  "exports": {
+    ".": {
+      "types": "./src/index.d.ts",
+      "import": "./src/index.js"
+    }
+  },
+  "dependencies": {
+    "@armature/xframe": "workspace:*"
+  },
+  "scripts": {
+    "test": "node --test test/*.test.mjs"
+  }
+}

@@ -1,0 +1,22 @@
+{
+  "name": "@armature/mf-sticker",
+  "version": "0.3.0",
+  "description": "Optional Module Federation shared UI primitives, CSS tokens, and keyboard shortcut registry preset.",
+  "license": "MIT",
+  "type": "module",
+  "exports": {
+    ".": {
+      "types": "./src/index.d.ts",
+      "import": "./src/index.js"
+    }
+  },
+  "devDependencies": {
+    "@module-federation/rsbuild-plugin": "0.15.0",
+    "@rslib/core": "0.12.0",
+    "preact": "10.27.1",
+    "typescript": "5.8.3"
+  },
+  "scripts": {
+    "test": "node --test test/*.test.mjs"
+  }
+}

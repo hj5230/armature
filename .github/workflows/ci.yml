@@ -27,3 +27,14 @@ jobs:
         run: go test -race ./...
       - name: Build CLI binary
         run: go build -o bin/armature ./cmd/armature
+
+  packages:
+    name: Optional Web Packages
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Run package unit tests
+        run: node --test packages/*/test/*.test.mjs

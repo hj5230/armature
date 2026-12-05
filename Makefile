@@ -1,4 +1,4 @@
-.PHONY: build vet test clean
+.PHONY: build vet test test-web clean
 
 BINARY := bin/armature
 
@@ -10,6 +10,9 @@ vet:
 
 test:
 	go test -race ./...
+
+test-web:
+	node --test packages/*/test/*.test.mjs
 
 clean:
 	rm -rf bin/

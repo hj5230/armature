@@ -1,0 +1,68 @@
+version: 1
+project: polyglot-minimal
+
+gateway:
+  listen: 127.0.0.1:8080
+
+auth:
+  provider: dev-bypass
+
+ops:
+  enabled: true
+  path: /_ops
+  db_path: .armature/ops.db
+
+mcp:
+  enabled: true
+  allow:
+    - greeter.v1.GreeterService/*
+    - summarizer.v1.SummarizerService/*
+
+shell:
+  enabled: true
+  title: Polyglot Minimal
+
+deploy:
+  driver: ssh-systemd
+  host: ubuntu@example-vps.internal
+  base_dir: /opt/armature
+  keep_releases: 5
+  domains:
+    - app.example.com
+
+services:
+  greeter:
+    kind: rpc
+    lang: go
+    dir: services/greeter
+    proto: contracts/greeter/v1/greeter.proto
+    package: greeter.v1
+    command: go run .
+    lifecycle: always
+    memory_max: 64M
+
+  summarizer:
+    kind: rpc
+    lang: python
+    dir: services/summarizer
+    package: summarizer.v1
+    command: python3 server.py
+    lifecycle: on-demand
+    idle_timeout: 5m
+    startup_timeout: 5s
+    memory_max: 128M
+
+  notes:
+    kind: rpc
+    lang: ts
+    dir: services/notes
+    package: notes.v1
+    command: node server.mjs
+    lifecycle: always
+    memory_max: 64M
+
+  shell:
+    kind: static
+    dir: apps/shell
+    dist_dir: .
+    mount_path: /app
